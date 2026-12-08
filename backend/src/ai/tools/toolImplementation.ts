@@ -70,6 +70,9 @@ const askQuestions = async (args: unknown, options?: ToolOptions) => {
       suggestions: string[];
     }
     console.log("[askQuestions] question:", question, "options:", questionOptions);
+    if (!options?.userId) {
+      throw new Error("ask_questions requires an owning user");
+    }
     const correlationId = crypto.randomUUID();
     if (options?.emit) {
       options.emit(
@@ -80,7 +83,7 @@ const askQuestions = async (args: unknown, options?: ToolOptions) => {
         })}\n\n`,
       )
     }
-    const response = await waitForResponse(correlationId);
+    const response = await waitForResponse(correlationId, options.userId);
     console.log("Recieved response is : ", response);
     return response;
   } catch (error) {

@@ -181,17 +181,30 @@ router.post("/update", authMiddleware, async (req: Request, res: Response) => {
 
 router.post("/answer", authMiddleware, async (req: Request, res: Response) => {
   const { correlationId, answer } = req.body;
-  if (!correlationId || !answer) {
+  if (typeof correlationId !== "string" || typeof answer !== "string" || !answer.trim()) {
+    return res.status(400).json({
+      success: false,
+      message: "correlationId and answer are required"
+    });
+  }
+
+  const result = resolveResponse(correlationId, answer, req.userId!);
+  if (result === "forbidden") {
     return res.status(403).json({
       success: false,
-      message: "Invalid body"
-    })
-  };
-  await resolveResponse(correlationId, answer);
+      message: "You cannot answer this question"
+    });
+  }
+  if (result === "not_found") {
+    return res.status(404).json({
+      success: false,
+      message: "Question not found or already answered (it may have timed out)"
+    });
+  }
   return res.status(200).json({
     success: true,
     message: "Answer recieved successfully"
-  })
+  });
 });
 
 router.get("/sandbox-url", authMiddleware, async (req: Request, res: Response) => {
