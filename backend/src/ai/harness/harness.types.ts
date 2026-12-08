@@ -46,14 +46,22 @@ interface ToolCall{
   },
 }
 
+// Per-run context a harness carries and hands to every tool it executes.
+interface AgentContext {
+  sandboxId?: string,
+  provider?: string,
+  // Owner of the run; used to authorize answers to ask_questions.
+  userId?: string,
+}
+
+interface ToolOptions extends AgentContext {
+  emit?: (event: any) => void,
+  workspaceRoot?: string,
+}
+
 interface ToolImplementation{
   name: string,
-  implementation: (args: unknown, options?: {
-    emit?: (event: any) => void,
-    workspaceRoot?: string,
-    sandboxId?: string,
-    provider?: string,
-  }) => Promise<string>,
+  implementation: (args: unknown, options?: ToolOptions) => Promise<string>,
 }
 
 
@@ -76,4 +84,6 @@ export type {
   ModelProvider,
   ToolImplementation,
   ReturnedResponse,
+  AgentContext,
+  ToolOptions,
 }

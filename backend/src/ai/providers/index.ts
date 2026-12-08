@@ -39,7 +39,8 @@ export const resolveProviderName = (name?: string): ProviderName =>
     ? (name as ProviderName)
     : DEFAULT_PROVIDER;
 
-export const createProvider = (name?: string, model?: string): ModelProvider => {
+// Each provider runs a single fixed model (its defaultModel).
+export const createProvider = (name?: string): ModelProvider => {
   const providerName = resolveProviderName(name);
   const config = PROVIDERS[providerName];
 
@@ -50,7 +51,7 @@ export const createProvider = (name?: string, model?: string): ModelProvider => 
     );
   }
 
-  return new OpenAICompatibleProvider(1, model || config.defaultModel, {
+  return new OpenAICompatibleProvider(1, config.defaultModel, {
     apiKey,
     baseURL: config.baseURL,
     extraParams: config.extraParams,

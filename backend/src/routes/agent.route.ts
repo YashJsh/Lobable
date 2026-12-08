@@ -95,15 +95,14 @@ router.post("/create", authMiddleware, async (req: Request, res: Response) => {
     await saveMessage(projectId, "USER", body.prompt);
     console.log("Saved message Successfully");
 
-    const provider = createProvider(body.provider, body.model);
+    const provider = createProvider(body.provider);
 
     const harness = new Harness(
       provider,
       toolsDefinition,
       mainAgentTools,
       MAIN_AGENT_SYSTEM_PROMPT,
-      sandboxId,
-      body.provider
+      { sandboxId, provider: body.provider, userId }
     );
 
     setHarness(projectId, harness);
@@ -146,15 +145,18 @@ router.post("/update", authMiddleware, async (req: Request, res: Response) => {
     let harness = getHarness(projectId);
 
     if (!harness) {
-      const provider = createProvider(body.provider, body.model);
+      const provider = createProvider(body.provider);
 
       harness = new Harness(
         provider,
         toolsDefinition,
         mainAgentTools,
         MAIN_AGENT_SYSTEM_PROMPT,
-        sandboxId,
-        body.provider
+        {
+          sandboxId,
+          provider: body.provider,
+          userId: req.userId!,
+        }
       );
       setHarness(projectId, harness);
     }
