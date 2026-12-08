@@ -1,7 +1,10 @@
 interface PendingResponse {
+  userId: string;
   resolve: (response: string) => void;
   timeout: ReturnType<typeof setTimeout>;
 }
+
+export type ResolveResult = "resolved" | "not_found" | "forbidden";
 
 const DEFAULT_TIMEOUT_MS = 30 * 1000;
 
@@ -12,6 +15,7 @@ const pending = new Map<string, PendingResponse>();
 
 export const waitForResponse = (
   correlationId: string,
+  userId: string,
   timeoutMs: number = DEFAULT_TIMEOUT_MS
 ): Promise<string> => {
   return new Promise((resolve) => {
@@ -22,15 +26,22 @@ export const waitForResponse = (
       resolve(FALLBACK_RESPONSE);
     }, timeoutMs);
 
-    pending.set(correlationId, { resolve, timeout });
+    pending.set(correlationId, { userId, resolve, timeout });
   });
 };
 
-export const resolveResponse = (correlationId: string, response: string): void => {
+// Only the user who owns the agent run may answer its question.
+export const resolveResponse = (
+  correlationId: string,
+  response: string,
+  userId: string
+): ResolveResult => {
   const pendingResponse = pending.get(correlationId);
-  if (!pendingResponse) return;
+  if (!pendingResponse) return "not_found";
+  if (pendingResponse.userId !== userId) return "forbidden";
 
   clearTimeout(pendingResponse.timeout);
   pending.delete(correlationId);
   pendingResponse.resolve(response);
+  return "resolved";
 };

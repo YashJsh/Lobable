@@ -1,5 +1,5 @@
 import { Harness } from "../harness/harness";
-import type { ToolImplementation } from "../harness/harness.types";
+import type { ToolImplementation, ToolOptions } from "../harness/harness.types";
 import { SUB_AGENT_SYSTEM_PROMPT } from "../prompt/subAgentPrompt";
 import { createProvider } from "../providers";
 import { readCommand, subAgentToolsImplementation } from "./subAgentToolImplementation";
@@ -9,15 +9,10 @@ import { waitForResponse } from "../../utils/pendingResponse";
 import { getFiles } from "./fileTools";
 
 
-const spwaningSubAgent = async (
-  args: unknown,
-  options?: {
-    emit?: (event: any) => void;
-    workspaceRoot?: string;
-    sandboxId?: string;
-    provider?: string;
-  }
-) => {
+const errorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+const spwaningSubAgent = async (args: unknown, options?: ToolOptions) => {
   console.log(`[Spawning Sub Agent] : args are : `, args);
   try {
     const { task, description } = args as {
@@ -30,20 +25,21 @@ const spwaningSubAgent = async (
       subAgentToolDefinition,
       subAgentToolsImplementation,
       SUB_AGENT_SYSTEM_PROMPT.concat(`\nWORKSPACE_ROOT = ${options?.workspaceRoot || "/home/user/next-app"}`),
-      options?.sandboxId,
-      options?.provider
+      {
+        sandboxId: options?.sandboxId,
+        provider: options?.provider,
+        userId: options?.userId,
+      }
     );
     const result = await harness.sendMessage(`\n${task}\n${description}`, options?.emit);
     return result || "";
-  } catch (error: any) {
-    return error as string;
+  } catch (error) {
+    // Report the real failure to the main agent so it can react to it.
+    return `Sub-agent failed: ${errorMessage(error)}`;
   }
 };
 
-const create_task = async (args: unknown, options?: {
-  emit?: (event: any) => void;
-  provider?: string;
-}) => {
+const create_task = async (args: unknown, options?: ToolOptions) => {
   try {
     const provider = createProvider(options?.provider);
     const { prompt } = args as {
@@ -63,21 +59,20 @@ const create_task = async (args: unknown, options?: {
     return result?.content || "NO TODO CREATED";
   }
   catch (error) {
-    return error instanceof Error ? error.message : "NO TODO CREATED";
+    return `NO TODO CREATED: ${errorMessage(error)}`;
   }
 }
 
-const askQuestions = async (args: unknown, options?: {
-  emit?: (event: any) => void;
-  workspaceRoot?: string
-}) => {
+const askQuestions = async (args: unknown, options?: ToolOptions) => {
   try {
-    console.log("[askQuestions] Invoked with arguments:", JSON.stringify(args, null, 2));
     const { question, suggestions: questionOptions } = args as {
       question: string;
       suggestions: string[];
     }
-    console.log("Tool question : ", question, "tool Options ", questionOptions);
+    console.log("[askQuestions] question:", question, "options:", questionOptions);
+    if (!options?.userId) {
+      throw new Error("ask_questions requires an owning user");
+    }
     const correlationId = crypto.randomUUID();
     if (options?.emit) {
       options.emit(
@@ -88,11 +83,11 @@ const askQuestions = async (args: unknown, options?: {
         })}\n\n`,
       )
     }
-    const response = await waitForResponse(correlationId);
+    const response = await waitForResponse(correlationId, options.userId);
     console.log("Recieved response is : ", response);
-    return response as string;
-  } catch (error: any) {
-    return error as string
+    return response;
+  } catch (error) {
+    return `Failed to ask the user: ${errorMessage(error)}`;
   }
 };
 

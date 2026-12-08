@@ -3,7 +3,14 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useSearchParams, useRouter, useParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
-import { getSandboxUrl, submitAnswer, streamAgentCreate, streamAgentUpdate } from "@/api/client";
+import {
+  getSandboxUrl,
+  submitAnswer,
+  streamAgentCreate,
+  streamAgentUpdate,
+  type AgentQuestion,
+  type AgentResponse,
+} from "@/api/client";
 import ChatPanel from "@/components/build/ChatPanel";
 import PreviewPanel from "@/components/build/PreviewPanel";
 import DashboardShell from "@/components/dashboard/DashboardShell";
@@ -112,6 +119,55 @@ function BuildContent() {
     }
   }, []);
 
+  // Stream handlers shared by the initial build and follow-up updates.
+  const appendAgentMessage = useCallback(
+    (msg: AgentResponse) => {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Math.random().toString(),
+          role: msg.role,
+          content: msg.content || undefined,
+          toolCalls: msg.tool_call?.map((tc) => {
+            let parsedArgs = {};
+            try {
+              parsedArgs = JSON.parse(tc.function.arguments || "{}");
+            } catch {
+              parsedArgs = { raw: tc.function.arguments };
+            }
+            return {
+              id: tc.id,
+              name: tc.function.name,
+              arguments: parsedArgs,
+            };
+          }),
+          timestamp: new Date(),
+        },
+      ]);
+      setStatus((current) => (current === "waiting" ? "waiting" : "running"));
+    },
+    [setMessages, setStatus]
+  );
+
+  const appendQuestion = useCallback(
+    (q: AgentQuestion) => {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: q.correlationId,
+          role: "assistant",
+          content: undefined,
+          question: q.question,
+          correlationId: q.correlationId,
+          options: q.options,
+          timestamp: new Date(),
+        },
+      ]);
+      setStatus("waiting");
+    },
+    [setMessages, setStatus]
+  );
+
   const handleUpdateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!updatePrompt.trim() || !projectId) return;
@@ -140,46 +196,8 @@ function BuildContent() {
       currentPrompt,
       projectId,
       useProjectStore.getState().provider,
-      (msg) => {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: Math.random().toString(),
-            role: msg.role,
-            content: msg.content || undefined,
-            toolCalls: msg.tool_call?.map((tc) => {
-              let parsedArgs = {};
-              try {
-                parsedArgs = JSON.parse(tc.function.arguments || "{}");
-              } catch {
-                parsedArgs = { raw: tc.function.arguments };
-              }
-              return {
-                id: tc.id,
-                name: tc.function.name,
-                arguments: parsedArgs,
-              };
-            }),
-            timestamp: new Date(),
-          },
-        ]);
-        setStatus((current) => (current === "waiting" ? "waiting" : "running"));
-      },
-      (q) => {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: q.correlationId,
-            role: "assistant",
-            content: undefined,
-            question: q.question,
-            correlationId: q.correlationId,
-            options: q.options,
-            timestamp: new Date(),
-          },
-        ]);
-        setStatus("waiting");
-      },
+      appendAgentMessage,
+      appendQuestion,
       () => {
         setStatus("completed");
         setMessages((prev) => [
@@ -253,47 +271,8 @@ function BuildContent() {
       prompt,
       projectId,
       useProjectStore.getState().provider,
-      (msg) => {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: Math.random().toString(),
-            role: msg.role,
-            content: msg.content || undefined,
-            toolCalls: msg.tool_call?.map((tc) => {
-              let parsedArgs = {};
-              try {
-                parsedArgs = JSON.parse(tc.function.arguments || "{}");
-              } catch {
-                parsedArgs = { raw: tc.function.arguments };
-              }
-              return {
-                id: tc.id,
-                name: tc.function.name,
-                arguments: parsedArgs,
-              };
-            }),
-            timestamp: new Date(),
-          },
-        ]);
-
-        setStatus((current) => (current === "waiting" ? "waiting" : "running"));
-      },
-      (q) => {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: q.correlationId,
-            role: "assistant",
-            content: undefined,
-            question: q.question,
-            correlationId: q.correlationId,
-            options: q.options,
-            timestamp: new Date(),
-          },
-        ]);
-        setStatus("waiting");
-      },
+      appendAgentMessage,
+      appendQuestion,
       () => {
         setStatus("completed");
         setMessages((prev) => [
@@ -321,7 +300,7 @@ function BuildContent() {
         ]);
       }
     );
-  }, [prompt, projectId, setMessages, setStatus, reloadIframe]);
+  }, [prompt, projectId, setMessages, setStatus, reloadIframe, appendAgentMessage, appendQuestion]);
 
   // Start a build only for projects the server has confirmed do not exist yet.
   useEffect(() => {
@@ -334,18 +313,18 @@ function BuildContent() {
     void startBuild();
   }, [projectExists, prompt, projectId, startBuild]);
 
-  const handleAnswerSubmit = async (correlationId: string) => {
-    const answer = answers[correlationId];
-    if (!answer || !answer.trim()) return;
+  const sendAnswer = async (correlationId: string, rawAnswer: string) => {
+    const answer = rawAnswer.trim();
+    if (!answer) return;
 
     setSubmittingAnswerId(correlationId);
     try {
-      await submitAnswer(correlationId, answer.trim());
+      await submitAnswer(correlationId, answer);
 
       setMessages((prev) =>
         prev.map((msg) =>
           msg.correlationId === correlationId
-            ? { ...msg, answerSubmitted: true, content: `Answer submitted: "${answer.trim()}"` }
+            ? { ...msg, answerSubmitted: true, content: `Answer submitted: "${answer}"` }
             : msg
         )
       );
@@ -364,26 +343,11 @@ function BuildContent() {
     }
   };
 
-  const handleOptionSubmit = async (correlationId: string, opt: string) => {
-    setAnswers(prev => ({ ...prev, [correlationId]: opt }));
-    setSubmittingAnswerId(correlationId);
-    try {
-      await submitAnswer(correlationId, opt);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.correlationId === correlationId
-            ? { ...m, answerSubmitted: true, content: `Answer submitted: "${opt}"` }
-            : m
-        )
-      );
-      setStatus("running");
-    } catch (error) {
-      console.error("Failed to submit answer:", error);
-      alert("Failed to submit answer. Please try again.");
-    } finally {
-      setSubmittingAnswerId(null);
-    }
-  };
+  const handleAnswerSubmit = (correlationId: string) =>
+    sendAnswer(correlationId, answers[correlationId] ?? "");
+
+  const handleOptionSubmit = (correlationId: string, opt: string) =>
+    sendAnswer(correlationId, opt);
 
   return (
     <DashboardShell>

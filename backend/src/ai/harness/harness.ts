@@ -1,4 +1,5 @@
 import type {
+  AgentContext,
   Message,
   ModelProvider,
   ToolDefiniton,
@@ -6,21 +7,27 @@ import type {
 } from "./harness.types";
 import { returnedAssistantMessage, userMessage } from "../utils";
 
+const WORKSPACE_ROOT = "/home/user/next-app";
+const DEFAULT_MAX_TURNS = 50;
+
+const errorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
 class Harness {
   private provider: ModelProvider;
   private transcript: Message[];
   private toolDefinition: ToolDefiniton[];
   private toolImplementation: ToolImplementation[];
-  private sandboxId?: string;
-  private providerName?: string;
+  private context: AgentContext;
+  private maxTurns: number;
 
   constructor(
     provider: ModelProvider,
     toolDefinition: ToolDefiniton[],
     toolImplementation: ToolImplementation[],
     prompt: string,
-    sandboxId?: string,
-    providerName?: string
+    context: AgentContext = {},
+    maxTurns: number = DEFAULT_MAX_TURNS
   ) {
     this.provider = provider;
     this.toolDefinition = toolDefinition;
@@ -31,18 +38,14 @@ class Harness {
       },
     ];
     this.toolImplementation = toolImplementation;
-    this.sandboxId = sandboxId;
-    this.providerName = providerName;
+    this.context = context;
+    this.maxTurns = maxTurns;
   }
 
   public async sendMessage(input: string, onEvent?: (event: string) => void) {
     this.transcript.push(userMessage(input));
 
-    const startTime = Date.now();
-    let turn = 0;
-
-    while (true) {
-      turn++;
+    for (let turn = 1; turn <= this.maxTurns; turn++) {
       console.log(`[Harness] --- Turn ${turn} ---`);
 
       const result = await this.provider.chat(
@@ -59,57 +62,68 @@ class Harness {
 
       this.transcript.push(returnedAssistantMessage(result.content, result.tool_call));
 
-      if (result.finishReason == "stop") {
+      const toolCalls = result.tool_call ?? [];
+
+      // Any finish without tool calls ends the turn. Besides "stop", this
+      // covers "length" and "content_filter", which previously fell through
+      // and re-queried the model with an unchanged transcript forever.
+      if (result.finishReason !== "tool_calls" || toolCalls.length === 0) {
+        if (result.finishReason !== "stop") {
+          console.warn(`[Harness] Turn ended with finishReason="${result.finishReason}"`);
+        }
         await this.compactTranscript();
         return result.content || "";
       }
 
-      if (result.finishReason == "tool_calls") {
-        console.log(`+++++++++++++++++++\n`);
-        console.log(`[Harness] Executing ${result.tool_call?.length ?? 0} tool call(s) in parallel...`);
-        const toolResults = await Promise.all(
-          (result.tool_call ?? []).map(async (tool) => {
+      console.log(`[Harness] Executing ${toolCalls.length} tool call(s) in parallel...`);
+      const toolResults = await Promise.all(
+        toolCalls.map(async (tool) => {
+          const respond = (content: string) => ({
+            role: "tool" as const,
+            content,
+            tool_call_id: tool.id,
+          });
 
-            const match = this.toolImplementation.find(
-              (t) => t?.name === tool.function.name,
+          const match = this.toolImplementation.find(
+            (t) => t?.name === tool.function.name,
+          );
+          if (!match?.implementation) {
+            return respond(`No such tool exists: ${tool.function.name}`);
+          }
+
+          let args: unknown;
+          try {
+            args = JSON.parse(tool.function.arguments || "{}");
+          } catch (error) {
+            return respond(
+              `Invalid JSON arguments for ${tool.function.name}: ${errorMessage(error)}`,
             );
+          }
 
-            if (!match?.implementation) {
-              return {
-                role: "tool" as const,
-                content: "No such tool exists",
-                tool_call_id: tool.id,
-              };
-            }
+          console.log("[Harness] Executing tool:", tool.function.name);
+          try {
+            const toolOutput = await match.implementation(args, {
+              ...this.context,
+              emit: onEvent,
+              workspaceRoot: WORKSPACE_ROOT,
+            });
+            return respond(JSON.stringify(toolOutput));
+          } catch (error) {
+            return respond(
+              `Tool ${tool.function.name} failed: ${errorMessage(error)}`,
+            );
+          }
+        }),
+      );
 
-            console.log(`+++++++++++++++++++\n\n\n`);
-            console.log('Executing Tool : ', tool.function.name);
-
-            try {
-              const toolOutput = await match.implementation(
-                JSON.parse(tool.function.arguments),
-                { emit: onEvent, workspaceRoot: "/home/user/next-app", sandboxId: this.sandboxId, provider: this.providerName }
-              );
-              return {
-                role: "tool" as const,
-                content: JSON.stringify(toolOutput),
-                tool_call_id: tool.id,
-              };
-            } catch {
-              return {
-                role: "tool" as const,
-                content: "Tool execution failed",
-                tool_call_id: tool.id,
-              };
-            }
-          }),
-        );
-
-        this.transcript.push(...toolResults);
-        console.log(`[Harness AFTER PARALLEL EXECUTION RESPONDED WITH : ] `, toolResults);
-        console.log(`+++++++++++++++++++++++++++++++++`);
-      }
+      this.transcript.push(...toolResults);
     }
+
+    // Leave the transcript valid (it ends on tool results) so a later message
+    // can continue from here.
+    throw new Error(
+      `Agent stopped after reaching the limit of ${this.maxTurns} turns`,
+    );
   }
 
 

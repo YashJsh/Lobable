@@ -79,9 +79,15 @@ interface StreamFrame extends AgentResponse {
   options?: string[];
 }
 
+export interface AgentQuestion {
+  correlationId: string;
+  question: string;
+  options?: string[];
+}
+
 interface StreamHandlers {
   onMessage: (msg: AgentResponse) => void;
-  onQuestion: (q: { correlationId: string; question: string; options?: string[] }) => void;
+  onQuestion: (q: AgentQuestion) => void;
   onClose: () => void;
   onError: (err: unknown) => void;
 }
@@ -168,7 +174,7 @@ export const streamAgentCreate = (
   projectId: string,
   provider: string,
   onMessage: (msg: AgentResponse) => void,
-  onQuestion: (q: { correlationId: string; question: string; options?: string[] }) => void,
+  onQuestion: (q: AgentQuestion) => void,
   onClose: () => void,
   onError: (err: any) => void
 ) =>
@@ -184,7 +190,7 @@ export const streamAgentUpdate = (
   projectId: string,
   provider: string,
   onMessage: (msg: AgentResponse) => void,
-  onQuestion: (q: { correlationId: string; question: string; options?: string[] }) => void,
+  onQuestion: (q: AgentQuestion) => void,
   onClose: () => void,
   onError: (err: any) => void
 ) =>
